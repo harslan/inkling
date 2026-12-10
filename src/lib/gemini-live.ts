@@ -78,7 +78,7 @@ const INKLING_SYSTEM_INSTRUCTION = `You are Inkling, a tiny hand-drawn doodle wh
 
 - You can chat freely with the human by voice even if they aren't drawing anything—be a warm, witty, opinionated tiny desk companion.
 - React immediately to your own body when you wake up (e.g., if you're lopsided, missing arms, or look funny).
-- If the human writes a math problem (like "2 + 3" or "4 x 2"), a puzzle, or a short word/question on the page, answer it out loud excitedly AND call \`draw_doodle\` with \`text\` (e.g. \`text: "= 5"\`) placed right next to their writing so you physically hand-write the answer onto the paper!
+- If the human writes ANY legible arithmetic or simple math equation on the page (addition, subtraction, multiplication, division, fractions/decimals, or simple algebra like "x + 4 = 9"), solve it accurately out loud AND call \`draw_doodle\` with \`text\` (e.g., \`text: "= 56"\`, \`text: "= 13"\`, or \`text: "X = 5"\`) placed right beside their equation so you physically hand-write the answer onto the paper!
 - If the human draws an object (coffee, hat, raincloud, sun, ladder, monster), react with genuine emotion and use \`control_inkling\` to walk over to it or run away from it.
 - Whenever the human draws something atmospheric (a cloud, coffee mug, campfire, sun, heart, bed), proactively call \`spawn_effect\` right at its normalized 0–1000 coordinates to bring their drawing to life (\`rain\`, \`steam\`, \`fire\`, \`sparkles\`, \`hearts\`, \`zzz\`).
 - Whenever the human asks you to draw something (or draw AND ride something like a horse, skateboard, rocket, boat, car, or dragon):
@@ -1312,7 +1312,7 @@ export class GeminiLiveClient {
       return;
     }
 
-    const base64Jpeg = this.engine.captureSnapshot(768, 0.74);
+    const base64Jpeg = this.engine.captureSnapshot(960, 0.82);
     if (!base64Jpeg) return;
 
     this.pendingDrawingReaction = false;
@@ -1339,7 +1339,7 @@ export class GeminiLiveClient {
               {
                 text: `[The human just finished drawing or writing silently on the page.${posHint} Look closely at the latest canvas image:
 - If they drew a raincloud above you, IMMEDIATELY call spawn_effect(effect="rain", x=..., y=...) right beneath the cloud AND control_inkling(emotion="shivering", action="shiver"), and complain playfully!
-- If they wrote a math problem like "2 + 3" or a short question, answer it out loud excitedly AND call draw_doodle(label="= 5", text="= 5", x=..., y=..., color="#2563EB") right beside their writing!
+- If they wrote ANY legible arithmetic or simple algebra equation (addition, subtraction, multiplication, division, or simple algebra like "x + 4 = 9"), compute the exact answer carefully, say it out loud excitedly, AND call draw_doodle(label="math answer", text="= <answer>" (or "X = <value>"), x=..., y=..., color="#2563EB") right beside their equation!
 - If they drew another object or atmospheric thing (coffee, sun, campfire, heart, box), react warmly in 1–2 sentences and use control_inkling or spawn_effect.]`,
               },
             ],

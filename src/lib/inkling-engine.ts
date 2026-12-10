@@ -2318,8 +2318,12 @@ export class InklingEngine {
       this.dismountProp();
     }
 
-    const sideSign =
-      this.character && this.character.x > first.x0 ? 1 : -1;
+    // For handwritten text/math answers, stand cleanly to the RIGHT so Inkling never covers the user's equation
+    const sideSign = args.text
+      ? 1
+      : this.character && this.character.x > first.x0
+      ? 1
+      : -1;
     const standOffset = this.character
       ? Math.max(38, this.character.width * 0.55 + 14)
       : 48;
