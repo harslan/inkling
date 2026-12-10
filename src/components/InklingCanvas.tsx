@@ -44,6 +44,13 @@ const getDemoParamSnapshot = () =>
   new URLSearchParams(window.location.search).get("demo") === "1";
 const getDemoParamServerSnapshot = () => false;
 
+const getDevControlsSnapshot = () =>
+  process.env.NODE_ENV !== "production" ||
+  (typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("dev") === "1");
+const getDevControlsServerSnapshot = () =>
+  process.env.NODE_ENV !== "production";
+
 const apiKeyListeners = new Set<() => void>();
 const subscribeApiKey = (listener: () => void) => {
   apiKeyListeners.add(listener);
@@ -147,6 +154,11 @@ export function InklingCanvas() {
     subscribeNoop,
     getDemoParamSnapshot,
     getDemoParamServerSnapshot
+  );
+  const showDevControls = useSyncExternalStore(
+    subscribeNoop,
+    getDevControlsSnapshot,
+    getDevControlsServerSnapshot
   );
   const [demoCaption, setDemoCaption] = useState<string | null>(null);
   const [inklingCaption, setInklingCaption] = useState<string | null>(null);
@@ -1362,9 +1374,9 @@ export function InklingCanvas() {
         </div>
       )}
 
-      {/* Collapsible Top-Right Dev Controls (auto-hidden in ?demo=1 and 'H' Clean Studio Mode) */}
+      {/* Collapsible Top-Right Dev Controls (shown in local dev or ?dev=1; hidden in production, ?demo=1, and 'H' Clean Studio Mode) */}
       <DevControls
-        visible={uiVisible && !isDemoMode}
+        visible={uiVisible && !isDemoMode && showDevControls}
         isAwake={snapshot.isAwake}
         emotion={snapshot.emotion}
         dpr={snapshot.dpr}
