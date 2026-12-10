@@ -6,9 +6,12 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "record:demo": "node scripts/record-launch-demo.mjs"
   },
   "dependencies": {
+    "@google/genai": "^3.8.0",
+    "lucide-react": "^1.89.0",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
@@ -20,6 +23,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "playwright-core": "^1.65.2",
     "tailwindcss": "4.3.3",
     "typescript": "^5"
   }
