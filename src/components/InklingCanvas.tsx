@@ -27,6 +27,7 @@ import {
 import { InklingSfx } from "@/lib/inkling-sfx";
 import { DemoRecorder } from "@/lib/demo-recorder";
 import type { StarterDoodleId } from "@/lib/starter-doodles";
+import { MicOff, RotateCcw, X } from "lucide-react";
 import { ApiKeyModal } from "./ApiKeyModal";
 import { InkToolbar } from "./InkToolbar";
 import { DevControls } from "./DevControls";
@@ -130,6 +131,7 @@ export function InklingCanvas() {
   const captionFadeTimerRef = useRef<number | null>(null);
 
   const [liveErrorDismissed, setLiveErrorDismissed] = useState(false);
+  const [awakeHintDismissed, setAwakeHintDismissed] = useState(false);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
   const [pendingWakeAfterKey, setPendingWakeAfterKey] = useState(false);
   const [customApiKeyVersion, setCustomApiKeyVersion] = useState(0);
@@ -162,6 +164,7 @@ export function InklingCanvas() {
   const liveStatusRef = useRef<LiveSessionStatus>({
     state: "disconnected",
     micActive: false,
+    micDenied: false,
     micLevel: 0,
     isSpeaking: false,
     turnCount: 0,
@@ -172,6 +175,7 @@ export function InklingCanvas() {
   const [liveStatus, setLiveStatus] = useState<LiveSessionStatus>({
     state: "disconnected",
     micActive: false,
+    micDenied: false,
     micLevel: 0,
     isSpeaking: false,
     turnCount: 0,
@@ -181,6 +185,7 @@ export function InklingCanvas() {
 
   const [snapshot, setSnapshot] = useState<InklingSnapshot>({
     isAwake: false,
+    hasEscapedOffscreen: false,
     emotion: "idle",
     showProceduralEyes: true,
     paperStyle: "dots",
@@ -929,7 +934,7 @@ export function InklingCanvas() {
     }
 
     wakeInklingNow();
-  }, [snapshot.isAwake, snapshot.hasWorldInk, showToast, wakeInklingNow]);
+  }, [snapshot.isAwake, snapshot.hasWorldInk, wakeInklingNow]);
 
   const handleOpenApiKeyModal = useCallback(() => {
     setPendingWakeAfterKey(false);
@@ -965,6 +970,10 @@ export function InklingCanvas() {
   const handleCloseApiKeyModal = useCallback(() => {
     setApiKeyModalOpen(false);
     setPendingWakeAfterKey(false);
+  }, []);
+
+  const handleCallInklingBack = useCallback(() => {
+    engineRef.current?.callBackFromEscape();
   }, []);
 
   const handleToggleEyes = useCallback(() => {
@@ -1051,13 +1060,24 @@ export function InklingCanvas() {
       {/* Minimal unobtrusive brand mark in top-left (fades out in Clean Studio Mode) */}
       <div
         aria-hidden={!uiVisible}
-        className={`pointer-events-none fixed top-4 left-5 z-10 flex items-center gap-2 select-none transition-all duration-300 ease-out ${
+        className={`pointer-events-none fixed top-4 left-5 z-10 flex items-center gap-2.5 select-none transition-all duration-300 ease-out ${
           uiVisible ? "translate-y-0 opacity-100" : "-translate-y-2 opacity-0"
         }`}
       >
         <span className="font-serif text-lg font-medium tracking-tight text-stone-800/70">
           Inkling
         </span>
+        {liveStatus.state === "connected" &&
+          liveStatus.micDenied &&
+          !isDemoMode && (
+            <span
+              title="Microphone permission unavailable — Inkling can still see your drawings and talk back"
+              className="inline-flex items-center gap-1 rounded-full border border-stone-900/10 bg-[#FAF6F0]/85 px-2.5 py-0.5 text-[11px] font-medium text-stone-500 shadow-xs backdrop-blur-md"
+            >
+              <MicOff className="h-3 w-3 text-stone-400" />
+              <span>Mic muted — drawing only</span>
+            </span>
+          )}
       </div>
 
       {/* Gentle empty-page hint that fades out automatically once drawing starts or in Studio Mode */}
@@ -1109,6 +1129,57 @@ export function InklingCanvas() {
           </div>
         </div>
       )}
+
+      {/* Call-back banner if Inkling got fed up and blasted off in a getaway rocket */}
+      {snapshot.hasEscapedOffscreen && uiVisible && !isDemoMode && (
+        <div
+          className="fixed bottom-22 left-1/2 z-30 -translate-x-1/2 animate-fade-in"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-3 rounded-full border border-stone-900/12 bg-[#FAF6F0]/92 py-1.5 pr-2 pl-4 text-xs text-stone-700 shadow-[0_12px_32px_-10px_rgba(28,25,23,0.22)] backdrop-blur-xl">
+            <span className="font-serif text-[13px] text-stone-800">
+              Inkling blasted off to a better notebook!
+            </span>
+            <button
+              type="button"
+              onClick={handleCallInklingBack}
+              className="inline-flex items-center gap-1 rounded-full bg-[#1C1917] px-3 py-1 text-xs font-medium text-[#FAF6F0] transition-colors hover:bg-stone-800 active:scale-[0.97]"
+            >
+              <RotateCcw className="h-3 w-3" />
+              <span>Call Back ✨</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Whisper-quiet dismissible discoverability hint once awake (hidden in ?demo=1 and Clean Studio Mode) */}
+      {snapshot.isAwake &&
+        uiVisible &&
+        !isDemoMode &&
+        !awakeHintDismissed &&
+        !snapshot.hasEscapedOffscreen &&
+        !toast &&
+        liveStatus.state !== "error" && (
+          <div
+            className="fixed bottom-21 left-1/2 z-10 -translate-x-1/2 animate-fade-in select-none"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 rounded-full border border-stone-900/8 bg-[#FAF6F0]/75 py-1 pr-2 pl-3.5 text-[11px] tracking-tight text-stone-500/90 backdrop-blur-md">
+              <span>
+                Try drawing a raincloud, a box around me, 2 + 3, or grab the
+                eraser
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss hint"
+                onClick={() => setAwakeHintDismissed(true)}
+                className="flex h-4 w-4 items-center justify-center rounded-full text-stone-400 transition-colors hover:bg-stone-900/8 hover:text-stone-700"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Minimal floating top-center Human Prompt Pill (Beat 5 in ?demo=1 mode) */}
       {demoCaption && uiVisible && (

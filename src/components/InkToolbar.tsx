@@ -139,7 +139,7 @@ export function InkToolbar({
         ? liveStatus.isSpeaking
           ? "Inkling is talking"
           : "Listening via microphone"
-        : "Connected to Gemini Live (microphone muted/unavailable)"
+        : "Mic muted — drawing only (Inkling can still see & talk)"
       : liveStatus.state === "error"
       ? liveStatus.error || "Gemini Live error"
       : "Mic inactive (press Wake Up ✨ to talk)";

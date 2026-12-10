@@ -39,7 +39,8 @@ export type InklingSystemEventKey =
   | "eraser_panic"
   | "picked_up"
   | "ink_wall_trapped"
-  | "cage_escaped";
+  | "cage_escaped"
+  | "called_back";
 
 export interface ControlInklingArgs {
   emotion?: InklingEmotion;
@@ -63,6 +64,7 @@ export interface DrawDoodleArgs {
   y?: number;
   scale?: number;
   mount?: boolean;
+  escape?: boolean;
   color?: InkColor;
   strokes?: ReadonlyArray<ReadonlyArray<readonly [number, number]>>;
 }
@@ -77,6 +79,7 @@ export interface InklingSfxHooks {
 
 export interface InklingSnapshot {
   isAwake: boolean;
+  hasEscapedOffscreen: boolean;
   emotion: InklingEmotion;
   showProceduralEyes: boolean;
   paperStyle: PaperStyle;
@@ -134,6 +137,7 @@ interface MountCandidate {
   saddleY: number;
   gait: MountGait;
   autoMount: boolean;
+  escapeOffscreen: boolean;
 }
 
 interface MountedProp {
@@ -145,6 +149,7 @@ interface MountedProp {
   seatOffsetX: number;
   seatOffsetY: number; // positive = above mount's bottom-center
   gait: MountGait;
+  escapeOffscreen: boolean;
 }
 
 interface CharacterDrawingTask {
@@ -281,6 +286,7 @@ interface LivingCharacter {
 
   // Mounted prop / riding state (horse, skateboard, rocket, boat, etc.)
   mountedProp: MountedProp | null;
+  hasEscapedOffscreen: boolean;
   pendingMount: {
     prop: MountedProp;
     mountAnchorX: number;
@@ -462,6 +468,7 @@ export class InklingEngine {
   public getSnapshot(): InklingSnapshot {
     return {
       isAwake: this.character !== null,
+      hasEscapedOffscreen: this.character?.hasEscapedOffscreen ?? false,
       emotion: this.character?.emotion ?? "idle",
       showProceduralEyes: this.showProceduralEyes,
       paperStyle: this.paperStyle,
@@ -708,9 +715,9 @@ export class InklingEngine {
     const c = this.character;
     if (!c) return false;
     const seatLift = c.mountedProp ? c.mountedProp.seatOffsetY : 0;
-    const halfW = Math.max(24, c.width * 0.56);
-    const topY = c.y - seatLift - c.hopHeight - c.dragLift - c.height * 1.06;
-    const bottomY = c.y - c.hopHeight - c.dragLift + 10;
+    const halfW = Math.max(20, c.width * 0.44);
+    const topY = c.y - seatLift - c.hopHeight - c.dragLift - c.height * 0.94;
+    const bottomY = c.y - c.hopHeight - c.dragLift + 4;
     return x >= c.x - halfW && x <= c.x + halfW && y >= topY && y <= bottomY;
   }
 
@@ -1434,6 +1441,7 @@ export class InklingEngine {
       escapeGraceTimer: 0,
 
       mountedProp: null,
+      hasEscapedOffscreen: false,
       pendingMount: null,
     };
 
@@ -1832,6 +1840,7 @@ export class InklingEngine {
       seatOffsetX,
       seatOffsetY,
       gait: cand.gait,
+      escapeOffscreen: cand.escapeOffscreen,
     };
 
     this.lastDrawnMount = null;
@@ -1865,6 +1874,12 @@ export class InklingEngine {
   }
 
   private startCelebratoryRide(c: LivingCharacter): void {
+    // Organic "fed up" getaway rocket blasts diagonally up & completely off the top-right edge!
+    if (c.mountedProp?.gait === "fly" && c.mountedProp.escapeOffscreen) {
+      this.walkTo(this.width + 260, -240, true);
+      return;
+    }
+
     const padX = Math.max(84, (c.mountedProp?.width ?? c.width) * 0.5 + 32);
     const targetX =
       c.x < this.width * 0.5
@@ -1876,6 +1891,36 @@ export class InklingEngine {
       Math.max(140, this.height - 122)
     );
     this.walkTo(targetX, targetY);
+  }
+
+  /**
+   * Calls Inkling back onto the center of the sketchbook after a getaway rocket escape!
+   */
+  public callBackFromEscape(): boolean {
+    const c = this.character;
+    if (!c) return false;
+    c.mountedProp = null;
+    c.pendingMount = null;
+    c.hasEscapedOffscreen = false;
+    c.targetX = null;
+    c.targetY = null;
+    c.walkPhase = "none";
+    c.x = this.width * 0.5;
+    c.y = clamp(this.height * 0.56, Math.max(140, c.height + 40), Math.max(180, this.height - 140));
+    c.dragLift = 110;
+    c.isDropping = true;
+    c.dropVelocity = 0;
+    c.hopHeight = 0;
+    c.rotation = 0;
+    this.setEmotion("happy");
+    this.spawnSparkles(c.x, c.y - c.height * 0.55, 10);
+    this.sfxHooks.onHopTakeoff?.();
+    this.emit();
+    this.emitSystemEvent(
+      "called_back",
+      "[SYSTEM EVENT: The human apologized and called you back onto the sketchbook page! React playfully and forgive them (for now) in 1–2 short sentences!]"
+    );
+    return true;
   }
 
   public dismountProp(): void {
@@ -2216,6 +2261,10 @@ export class InklingEngine {
 
         if (template.rideable || args.mount) {
           const [sx, sy] = template.saddleOffset ?? [0, -0.15];
+          const isEscapeRocket =
+            (template.gait ?? "gallop") === "fly" &&
+            (Boolean(args.escape) ||
+              /getaway|escape|quit|leave|blast/i.test(label));
           mountCandidate = {
             label,
             minX: cx - radius,
@@ -2226,6 +2275,7 @@ export class InklingEngine {
             saddleY: cy + sy * radius,
             gait: template.gait ?? "gallop",
             autoMount: Boolean(args.mount),
+            escapeOffscreen: isEscapeRocket,
           };
         }
       } else {
@@ -2256,6 +2306,7 @@ export class InklingEngine {
         saddleY: lerp(built.bounds.minY, built.bounds.maxY, 0.38),
         gait: "gallop",
         autoMount: true,
+        escapeOffscreen: Boolean(args.escape),
       };
     }
 
@@ -2360,6 +2411,7 @@ export class InklingEngine {
     width: number;
     height: number;
     emotion: InklingEmotion;
+    isDragged: boolean;
     isTrappedInCage: boolean;
     isDrawingDoodle: boolean;
     isMounted: boolean;
@@ -2375,6 +2427,7 @@ export class InklingEngine {
       width: c.width,
       height: c.height,
       emotion: c.emotion,
+      isDragged: c.isDragged,
       isTrappedInCage: c.isTrappedInCage,
       isDrawingDoodle: this.characterDrawingTask !== null,
       isMounted: c.mountedProp !== null,
@@ -2470,6 +2523,19 @@ export class InklingEngine {
           const paceY = c.y + (Math.random() - 0.5) * 44;
           this.walkTo(c.x + c.cagePaceDir * paceDist, paceY);
         }
+      }
+
+      // Detect when Inkling's getaway rocket has zoomed completely off the top-right edge
+      if (
+        c.mountedProp?.escapeOffscreen &&
+        !c.hasEscapedOffscreen &&
+        (c.x > this.width + 70 || c.y < -45)
+      ) {
+        c.hasEscapedOffscreen = true;
+        c.targetX = null;
+        c.targetY = null;
+        c.walkPhase = "none";
+        this.emit();
       }
 
       // Check eraser proximity if pointer is hovering on canvas

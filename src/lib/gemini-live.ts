@@ -29,6 +29,7 @@ export type LiveConnectionState =
 export interface LiveSessionStatus {
   state: LiveConnectionState;
   micActive: boolean;
+  micDenied: boolean;
   micLevel: number; // 0..1 smoothed microphone RMS level
   isSpeaking: boolean;
   turnCount: number;
@@ -202,6 +203,11 @@ const DRAW_DOODLE_TOOL: FunctionDeclaration = {
         description:
           "Set to true if Inkling should immediately leap onto and ride the drawn object across the sketchbook (e.g. horse, skateboard, rocket, boat, car, dragon).",
       },
+      escape: {
+        type: Type.BOOLEAN,
+        description:
+          "Set to true ONLY when fed up and blasting off the top-right edge of the sketchbook in a getaway rocket.",
+      },
       color: {
         type: Type.STRING,
         enum: ["#1C1917", "#DC2626", "#2563EB", "#D97706"],
@@ -366,6 +372,7 @@ export class GeminiLiveClient {
   // Connection & UI telemetry
   private state: LiveConnectionState = "disconnected";
   private micActive = false;
+  private micDenied = false;
   private micLevel = 0;
   private isSpeaking = false;
   private turnCount = 0;
@@ -395,13 +402,21 @@ export class GeminiLiveClient {
   private systemEventUnsubscribe: (() => void) | null = null;
   private strokeDebounceTimer: number | null = null;
   private strokeReactTimer: number | null = null;
+  private pendingReactionTimer: number | null = null;
+  private fedUpEscapeTimer: number | null = null;
   private heartbeatTimer: number | null = null;
   private deferWakeGreeting = false;
   private isMicFreeDemo = false;
+  private pendingDrawingReaction = false;
   private lastFrameSentAt = 0;
   private lastAutoReactAt = 0;
   private lastSystemEventAt = new Map<InklingSystemEventKey, number>();
   private wakePromptSent = false;
+
+  // Organic "Fed Up" annoyance tracker (rain + grab + eraser chase -> getaway rocket escape!)
+  private annoyanceScore = 0;
+  private fedUpTriggered = false;
+  private lastAnnoyanceAt = new Map<string, number>();
 
   constructor(engine: InklingEngine) {
     this.engine = engine;
@@ -419,6 +434,7 @@ export class GeminiLiveClient {
     return {
       state: this.state,
       micActive: this.micActive,
+      micDenied: this.micDenied,
       micLevel: this.micLevel,
       isSpeaking: this.isSpeaking,
       turnCount: this.turnCount,
@@ -450,9 +466,14 @@ export class GeminiLiveClient {
     const myToken = ++this.sessionToken;
     this.state = "connecting";
     this.error = null;
+    this.micDenied = false;
     this.outputTranscript = "";
     this.startNewTranscriptOnNextChunk = true;
     this.wakePromptSent = false;
+    this.pendingDrawingReaction = false;
+    this.annoyanceScore = 0;
+    this.fedUpTriggered = false;
+    this.lastAnnoyanceAt.clear();
     this.deferWakeGreeting = Boolean(options?.deferWakeGreeting);
     this.isMicFreeDemo = Boolean(options?.micFreeDemo);
     this.emit();
@@ -697,6 +718,9 @@ export class GeminiLiveClient {
           };
 
           this.engine.spawnEffect(args);
+          if (effect === "rain") {
+            this.bumpAnnoyance("rain", 1, 6000);
+          }
           functionResponses.push({
             id: call.id,
             name,
@@ -730,6 +754,7 @@ export class GeminiLiveClient {
             y: parseNumber(raw.y),
             scale: parseNumber(raw.scale),
             mount: raw.mount === true || raw.mount === "true",
+            escape: raw.escape === true || raw.escape === "true",
             color,
             strokes: strokes.length > 0 ? strokes : undefined,
           };
@@ -832,6 +857,17 @@ export class GeminiLiveClient {
         this.isSpeaking = false;
         this.engine.setAudioAmplitude(0);
         this.emit();
+        // If the user finished a silent drawing while Inkling was talking, trigger vision reaction now!
+        if (this.pendingDrawingReaction && !this.isMicFreeDemo) {
+          this.pendingDrawingReaction = false;
+          if (this.pendingReactionTimer !== null) {
+            window.clearTimeout(this.pendingReactionTimer);
+          }
+          this.pendingReactionTimer = window.setTimeout(() => {
+            this.pendingReactionTimer = null;
+            this.maybeNudgeDrawingReaction();
+          }, 520);
+        }
       }
     };
   }
@@ -993,17 +1029,14 @@ export class GeminiLiveClient {
       };
 
       this.micActive = true;
+      this.micDenied = false;
       this.emit();
-    } catch (err) {
+    } catch {
       if (token !== this.sessionToken) return;
       this.micActive = false;
+      this.micDenied = true;
       this.micLevel = 0;
-      // Non-fatal: Inkling can still see the canvas even if mic permission was denied
-      const msg =
-        err instanceof Error && err.name === "NotAllowedError"
-          ? "Microphone permission denied (vision still active)"
-          : "Microphone unavailable (vision still active)";
-      this.error = msg;
+      // Non-fatal: keep Gemini Live connected for canvas vision, audio playback & tool calls
       this.emit();
     }
   }
@@ -1072,7 +1105,7 @@ export class GeminiLiveClient {
         this.strokeReactTimer = window.setTimeout(() => {
           this.strokeReactTimer = null;
           this.maybeNudgeDrawingReaction();
-        }, 1350);
+        }, 1250);
       }
     });
 
@@ -1098,7 +1131,25 @@ export class GeminiLiveClient {
         }
         return;
       }
+
+      if (key === "called_back") {
+        this.annoyanceScore = 0;
+        this.fedUpTriggered = false;
+        this.lastAnnoyanceAt.clear();
+        this.sendSystemEvent(key, message, 1000);
+        return;
+      }
+
       this.sendSystemEvent(key, message, 4000);
+
+      // Feed organic "Terrible Landlord" annoyance meter in normal interactive mode
+      if (key === "picked_up") {
+        this.bumpAnnoyance("picked_up", 1, 4500);
+      } else if (key === "eraser_panic") {
+        this.bumpAnnoyance("eraser_panic", 1, 3800);
+      } else if (key === "ink_wall_trapped") {
+        this.bumpAnnoyance("ink_wall_trapped", 1, 6000);
+      }
     });
 
     // Subtle 3-second heartbeat while awake so erasures & changes are noticed
@@ -1153,15 +1204,118 @@ export class GeminiLiveClient {
     }
   }
 
+  private bumpAnnoyance(kind: string, points: number, cooldownMs: number): void {
+    if (this.isMicFreeDemo || this.fedUpTriggered || this.state !== "connected") {
+      return;
+    }
+    const now = Date.now();
+    const prev = this.lastAnnoyanceAt.get(kind) ?? 0;
+    if (now - prev < cooldownMs) return;
+
+    this.lastAnnoyanceAt.set(kind, now);
+    this.annoyanceScore += points;
+
+    // After 3 distinct teasing moments (e.g., rain + pick-up + eraser chase, or sustained eraser chase),
+    // organically get fed up and blast off in a getaway rocket!
+    if (this.annoyanceScore >= 3) {
+      this.fedUpTriggered = true;
+      if (this.fedUpEscapeTimer !== null) {
+        window.clearTimeout(this.fedUpEscapeTimer);
+      }
+      this.fedUpEscapeTimer = window.setTimeout(() => {
+        this.fedUpEscapeTimer = null;
+        this.triggerFedUpRocketEscape();
+      }, 1200);
+    }
+  }
+
+  private triggerFedUpRocketEscape(): void {
+    if (!this.session || this.state !== "connected") return;
+    const ch = this.engine.getDemoCharacterState();
+    // If still mid-drag or still finishing a previous sentence, retry shortly
+    if (ch?.isDragged || this.isSpeaking) {
+      this.fedUpEscapeTimer = window.setTimeout(() => {
+        this.fedUpEscapeTimer = null;
+        this.triggerFedUpRocketEscape();
+      }, 650);
+      return;
+    }
+
+    const base64Jpeg = this.engine.captureSnapshot(768, 0.72);
+    const parts: Array<
+      | { inlineData: { mimeType: string; data: string } }
+      | { text: string }
+    > = [];
+    if (base64Jpeg) {
+      parts.push({ inlineData: { mimeType: "image/jpeg", data: base64Jpeg } });
+      this.lastFrameSentAt = Date.now();
+    }
+    parts.push({
+      text: `[SYSTEM EVENT: That's the final straw—you've been rained on, grabbed, or chased with the eraser too much! Declare dramatically in 1–2 punchy sentences that this human is a terrible landlord and you're moving to a better notebook, then IMMEDIATELY call draw_doodle({ label: "Getaway Rocket", preset: "rocket", mount: true, escape: true, x: 280, y: 720, scale: 1.05 }) to sketch a rocket and blast off!]`,
+    });
+
+    const tokenAtSend = this.sessionToken;
+    try {
+      this.session.sendClientContent({
+        turns: [{ role: "user", parts }],
+        turnComplete: true,
+      });
+
+      // Safety fallback: if Gemini delivers the speech dramatically but omits the draw_doodle tool call,
+      // still launch the getaway rocket cleanly so the fed-up arc always pays off visually!
+      this.fedUpEscapeTimer = window.setTimeout(() => {
+        this.fedUpEscapeTimer = null;
+        if (tokenAtSend !== this.sessionToken || !this.fedUpTriggered) return;
+        const cur = this.engine.getDemoCharacterState();
+        const snap = this.engine.getSnapshot();
+        if (
+          cur &&
+          !cur.isDrawingDoodle &&
+          !cur.isMounted &&
+          !snap.hasEscapedOffscreen
+        ) {
+          this.engine.drawDoodle({
+            label: "Getaway Rocket",
+            preset: "rocket",
+            x: 280,
+            y: 720,
+            scale: 1.05,
+            mount: true,
+            escape: true,
+            color: "#1C1917",
+          });
+        }
+      }, 4200);
+    } catch {
+      // ignore if session closed
+    }
+  }
+
   private maybeNudgeDrawingReaction(): void {
     if (!this.session || this.state !== "connected") return;
-    if (this.isSpeaking || this.micLevel > 0.14) return;
+    if (this.isSpeaking || this.micLevel > 0.14) {
+      // Don't drop silent drawings completed while Inkling is talking — retry right after speech finishes!
+      this.pendingDrawingReaction = true;
+      return;
+    }
     const now = Date.now();
-    if (now - this.lastAutoReactAt < 4200) return;
+    const elapsedSinceLast = now - this.lastAutoReactAt;
+    if (elapsedSinceLast < 3200) {
+      this.pendingDrawingReaction = true;
+      if (this.pendingReactionTimer !== null) {
+        window.clearTimeout(this.pendingReactionTimer);
+      }
+      this.pendingReactionTimer = window.setTimeout(() => {
+        this.pendingReactionTimer = null;
+        this.maybeNudgeDrawingReaction();
+      }, 3250 - elapsedSinceLast);
+      return;
+    }
 
     const base64Jpeg = this.engine.captureSnapshot(768, 0.74);
     if (!base64Jpeg) return;
 
+    this.pendingDrawingReaction = false;
     this.lastAutoReactAt = now;
     this.lastFrameSentAt = now;
 
@@ -1170,7 +1324,7 @@ export class GeminiLiveClient {
 
     try {
       // Use sendClientContent with fresh inlineData + turnComplete:true so Inkling reliably
-      // responds out loud even when the human sketches silently (e.g. writing "2 + 3" or a cloud!)
+      // responds out loud even when the human sketches silently (e.g. writing "2 + 3" or a raincloud!)
       this.session.sendClientContent({
         turns: [
           {
@@ -1183,7 +1337,10 @@ export class GeminiLiveClient {
                 },
               },
               {
-                text: `[The human just finished drawing or writing on the page.${posHint} Look closely at the latest canvas image. If they wrote a math problem like "2 + 3" or a question, answer it out loud and use draw_doodle(text=...) right beside it to write the answer in ink! If they drew an object or atmospheric thing, react warmly in 1–2 sentences and use control_inkling or spawn_effect.]`,
+                text: `[The human just finished drawing or writing silently on the page.${posHint} Look closely at the latest canvas image:
+- If they drew a raincloud above you, IMMEDIATELY call spawn_effect(effect="rain", x=..., y=...) right beneath the cloud AND control_inkling(emotion="shivering", action="shiver"), and complain playfully!
+- If they wrote a math problem like "2 + 3" or a short question, answer it out loud excitedly AND call draw_doodle(label="= 5", text="= 5", x=..., y=..., color="#2563EB") right beside their writing!
+- If they drew another object or atmospheric thing (coffee, sun, campfire, heart, box), react warmly in 1–2 sentences and use control_inkling or spawn_effect.]`,
               },
             ],
           },
@@ -1212,10 +1369,19 @@ export class GeminiLiveClient {
       window.clearTimeout(this.strokeReactTimer);
       this.strokeReactTimer = null;
     }
+    if (this.pendingReactionTimer !== null) {
+      window.clearTimeout(this.pendingReactionTimer);
+      this.pendingReactionTimer = null;
+    }
+    if (this.fedUpEscapeTimer !== null) {
+      window.clearTimeout(this.fedUpEscapeTimer);
+      this.fedUpEscapeTimer = null;
+    }
     if (this.heartbeatTimer !== null) {
       window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
     }
+    this.pendingDrawingReaction = false;
     this.lastSystemEventAt.clear();
   }
 
