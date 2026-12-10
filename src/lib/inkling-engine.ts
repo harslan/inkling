@@ -1717,16 +1717,32 @@ export class InklingEngine {
           this.setEmotion("shivering");
         }
         break;
-      case "panic":
-        if (!args.emotion) {
-          this.setEmotion("panicked");
+      case "panic": {
+        this.setEmotion("panicked");
+        const c = this.character;
+        if (c) {
+          this.spawnSweatDrop(c);
+          this.spawnSweatDrop(c);
+          this.spawnSweatDrop(c);
         }
         if (targetPxX !== null && targetPxY !== null) {
           this.walkTo(targetPxX, targetPxY);
+        } else if (c) {
+          // Recoil backwards away from the scary drawing / last pointer location
+          const awayDir =
+            this.pointerX !== null
+              ? c.x >= this.pointerX
+                ? 1
+                : -1
+              : c.x > this.width * 0.5
+              ? -1
+              : 1;
+          this.walkTo(c.x + awayDir * 145, c.y + 18);
         } else {
           this.hop();
         }
         break;
+      }
       case "idle":
         if (!args.emotion) {
           this.setEmotion("idle");
