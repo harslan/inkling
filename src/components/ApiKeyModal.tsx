@@ -8,6 +8,7 @@ interface ApiKeyModalProps {
   initialKey: string;
   hasEnvKey: boolean;
   wakeOnSave: boolean;
+  banner?: string | null;
   onSave: (key: string) => void;
   onClear: () => void;
   onClose: () => void;
@@ -18,6 +19,7 @@ export function ApiKeyModal({
   initialKey,
   hasEnvKey,
   wakeOnSave,
+  banner = null,
   onSave,
   onClear,
   onClose,
@@ -90,6 +92,12 @@ export function ApiKeyModal({
             <X className="h-4 w-4" />
           </button>
         </div>
+
+        {banner && (
+          <p className="mt-4 rounded-2xl border border-amber-900/15 bg-amber-50/85 px-3.5 py-2.5 text-xs leading-relaxed font-medium text-amber-950">
+            {banner}
+          </p>
+        )}
 
         <p className="mt-4 text-sm leading-relaxed text-stone-600">
           Paste your Gemini API key below. It is saved strictly in your

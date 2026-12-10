@@ -2,7 +2,7 @@
 
 > A living sketchbook where your hand-drawn doodle wakes up, sees what you draw, talks back in real time, and roams the page.
 
-**Live Demo:** [https://inkling-lilac.vercel.app](https://inkling-lilac.vercel.app) *(bring your own Gemini API key—stored strictly in browser `localStorage`)*
+**Live Demo:** [https://inkling-lilac.vercel.app](https://inkling-lilac.vercel.app) *(try free while demo credits last, or bring your own Gemini API key—stored strictly in browser `localStorage`)*
 
 https://github.com/user-attachments/assets/ca57a1e4-3baf-42be-96c2-b9b8223b8333
 
@@ -43,6 +43,8 @@ npm run dev
 Open [http://localhost:3000](http://localhost:3000), sketch a little creature (or pick one from the **Starter Doodles** tray), and click **Wake Up ✨**.
 
 > **Bring Your Own Key (No `.env.local` required):** If `NEXT_PUBLIC_GEMINI_API_KEY` isn't set, clicking **Wake Up ✨** (or the key icon in the toolbar) opens a paper-styled prompt where you can paste your Gemini API key directly in the browser. It is saved strictly in `localStorage` and connects directly to Google's Gemini Live API—never sent to any backend.
+
+> **Optional Hosted Demo Credits (Vercel):** Production deployments can sponsor short, 2-minute zero-friction demo sessions without exposing an API key in the client bundle by setting server-only `GEMINI_API_KEY` plus Upstash Redis (`UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`, `DEMO_MAX_SESSIONS`, `DEMO_MAX_PER_IP`). `/api/token` mints a single-use, 2.5-minute Gemini Live ephemeral token locked to Inkling's model & system prompt, and falls back seamlessly to the BYOK modal once caps are reached. Local clones need zero Redis setup.
 
 ## Tech Stack
 

@@ -24,10 +24,14 @@ import {
   setStoredGeminiApiKey,
   type LiveSessionStatus,
 } from "@/lib/gemini-live";
+import type {
+  DemoTokenResponse,
+  DemoUnavailableReason,
+} from "@/lib/inkling-live-config";
 import { InklingSfx } from "@/lib/inkling-sfx";
 import { DemoRecorder } from "@/lib/demo-recorder";
 import type { StarterDoodleId } from "@/lib/starter-doodles";
-import { MicOff, RotateCcw, X } from "lucide-react";
+import { Clock, MicOff, RotateCcw, X } from "lucide-react";
 import { ApiKeyModal } from "./ApiKeyModal";
 import { InkToolbar } from "./InkToolbar";
 import { DevControls } from "./DevControls";
@@ -49,6 +53,28 @@ const notifyApiKeyChange = () => {
   apiKeyListeners.forEach((fn) => fn());
 };
 const getStoredKeyServerSnapshot = () => "";
+
+function formatDemoCountdown(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${mins}:${secs.toString().padStart(2, "0")}`;
+}
+
+function getDemoUnavailableBanner(reason: DemoUnavailableReason): string | null {
+  switch (reason) {
+    case "global_cap":
+    case "quota_exceeded":
+      return "All free demo credits have been used — paste your own Gemini API key to wake Inkling up.";
+    case "ip_cap":
+      return "You've used your free demo sessions for today — paste your own key for unlimited play.";
+    case "not_configured":
+      return null;
+    case "forbidden_origin":
+    case "error":
+      return "Free demo sessions are temporarily unavailable — paste your own Gemini API key to wake Inkling up.";
+  }
+}
 
 export interface InklingDemoApi {
   preconnectLive: () => Promise<void>;
@@ -133,8 +159,15 @@ export function InklingCanvas() {
   const [liveErrorDismissed, setLiveErrorDismissed] = useState(false);
   const [awakeHintDismissed, setAwakeHintDismissed] = useState(false);
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
+  const [apiKeyModalBanner, setApiKeyModalBanner] = useState<string | null>(
+    null
+  );
   const [pendingWakeAfterKey, setPendingWakeAfterKey] = useState(false);
   const [customApiKeyVersion, setCustomApiKeyVersion] = useState(0);
+  const [demoSecondsLeft, setDemoSecondsLeft] = useState<number | null>(null);
+  const demoTimerRef = useRef<number | null>(null);
+  const demoExpiryAtRef = useRef<number | null>(null);
+  const isRequestingDemoTokenRef = useRef(false);
   const storedApiKey = useSyncExternalStore(
     subscribeApiKey,
     getStoredGeminiApiKey,
@@ -879,24 +912,80 @@ export function InklingCanvas() {
     engineRef.current?.setTool(nextTool);
   }, []);
 
-  const handleSelectStarterDoodle = useCallback((id: StarterDoodleId) => {
-    liveClientRef.current?.disconnect();
-    setIsSimulatingAudio(false);
-    toolRef.current = "pen";
-    setTool("pen");
-    engineRef.current?.animateStarterDoodle(id);
+  const clearDemoCountdown = useCallback(() => {
+    if (demoTimerRef.current !== null) {
+      window.clearInterval(demoTimerRef.current);
+      demoTimerRef.current = null;
+    }
+    demoExpiryAtRef.current = null;
+    setDemoSecondsLeft(null);
   }, []);
 
+  const startDemoCountdown = useCallback(
+    (limitSeconds: number) => {
+      clearDemoCountdown();
+      const safeLimit = Math.max(10, Math.floor(limitSeconds));
+      demoExpiryAtRef.current = Date.now() + safeLimit * 1000;
+      setDemoSecondsLeft(safeLimit);
+
+      demoTimerRef.current = window.setInterval(() => {
+        const expiry = demoExpiryAtRef.current;
+        if (expiry === null) return;
+        const remaining = Math.max(0, Math.ceil((expiry - Date.now()) / 1000));
+        if (remaining <= 0) {
+          clearDemoCountdown();
+          liveClientRef.current?.disconnect();
+          setIsSimulatingAudio(false);
+          if (isAwakeRef.current) {
+            sfxRef.current?.playSleepChime();
+            engineRef.current?.sleep();
+          }
+          setApiKeyModalBanner(
+            "Your 2-minute free demo wrapped up — paste your own Gemini API key to keep playing."
+          );
+          setPendingWakeAfterKey(true);
+          setApiKeyModalOpen(true);
+        } else {
+          setDemoSecondsLeft(remaining);
+        }
+      }, 500);
+    },
+    [clearDemoCountdown]
+  );
+
+  useEffect(() => {
+    return () => {
+      clearDemoCountdown();
+    };
+  }, [clearDemoCountdown]);
+
+  const handleSelectStarterDoodle = useCallback(
+    (id: StarterDoodleId) => {
+      clearDemoCountdown();
+      liveClientRef.current?.disconnect();
+      setIsSimulatingAudio(false);
+      toolRef.current = "pen";
+      setTool("pen");
+      engineRef.current?.animateStarterDoodle(id);
+    },
+    [clearDemoCountdown]
+  );
+
   const handleClearPage = useCallback(() => {
+    clearDemoCountdown();
     liveClientRef.current?.disconnect();
     setIsSimulatingAudio(false);
     engineRef.current?.clearPage();
-  }, []);
+  }, [clearDemoCountdown]);
 
   const wakeInklingNow = useCallback(
-    (explicitApiKey?: string) => {
+    (options?: {
+      apiKey?: string;
+      apiVersion?: string;
+      demoLimitSeconds?: number;
+    }) => {
       const engine = engineRef.current;
-      if (!engine) return;
+      if (!engine) return false;
       const res = engine.wakeUp();
       if (!res.ok) {
         showToast(
@@ -904,14 +993,22 @@ export function InklingCanvas() {
             ? "Draw your Inkling a little bigger first!"
             : "Sketch a little friend on the page first!"
         );
-      } else {
-        sfxRef.current?.playWakeUpChime();
-        void liveClientRef.current?.connect(
-          explicitApiKey ? { apiKey: explicitApiKey } : undefined
-        );
+        return false;
       }
+      sfxRef.current?.playWakeUpChime();
+      void liveClientRef.current?.connect(
+        options?.apiKey
+          ? { apiKey: options.apiKey, apiVersion: options.apiVersion }
+          : undefined
+      );
+      if (options?.demoLimitSeconds && options.demoLimitSeconds > 0) {
+        startDemoCountdown(options.demoLimitSeconds);
+      } else {
+        clearDemoCountdown();
+      }
+      return true;
     },
-    [showToast]
+    [showToast, startDemoCountdown, clearDemoCountdown]
   );
 
   const handleToggleWake = useCallback(() => {
@@ -919,6 +1016,7 @@ export function InklingCanvas() {
     if (!engine) return;
 
     if (snapshot.isAwake) {
+      clearDemoCountdown();
       liveClientRef.current?.disconnect();
       setIsSimulatingAudio(false);
       sfxRef.current?.playSleepChime();
@@ -926,17 +1024,62 @@ export function InklingCanvas() {
       return;
     }
 
-    // Safe BYOK fallback: if no Gemini API key is configured in env or localStorage, open paper modal
-    if (!resolveGeminiApiKey()) {
-      setPendingWakeAfterKey(snapshot.hasWorldInk);
-      setApiKeyModalOpen(true);
+    // Priority 1: User's saved localStorage key or local dev NEXT_PUBLIC key -> unlimited play
+    const localKey = resolveGeminiApiKey();
+    if (localKey) {
+      wakeInklingNow({ apiKey: localKey });
       return;
     }
 
-    wakeInklingNow();
-  }, [snapshot.isAwake, snapshot.hasWorldInk, wakeInklingNow]);
+    // Don't consume a sponsored demo token if the page is blank
+    if (!snapshot.hasWorldInk) {
+      wakeInklingNow();
+      return;
+    }
+
+    if (isRequestingDemoTokenRef.current) return;
+    isRequestingDemoTokenRef.current = true;
+
+    // Priority 2: Request a short-lived server-minted ephemeral token from /api/token
+    void (async () => {
+      try {
+        const res = await fetch("/api/token", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+        });
+        const data = (await res.json()) as DemoTokenResponse;
+
+        if (data.demoAvailable && data.token) {
+          wakeInklingNow({
+            apiKey: data.token,
+            apiVersion: data.apiVersion,
+            demoLimitSeconds: data.sessionLimitSeconds,
+          });
+        } else {
+          const reason: DemoUnavailableReason = data.demoAvailable
+            ? "error"
+            : data.reason;
+          setApiKeyModalBanner(getDemoUnavailableBanner(reason));
+          setPendingWakeAfterKey(true);
+          setApiKeyModalOpen(true);
+        }
+      } catch {
+        setApiKeyModalBanner(getDemoUnavailableBanner("error"));
+        setPendingWakeAfterKey(true);
+        setApiKeyModalOpen(true);
+      } finally {
+        isRequestingDemoTokenRef.current = false;
+      }
+    })();
+  }, [
+    snapshot.isAwake,
+    snapshot.hasWorldInk,
+    wakeInklingNow,
+    clearDemoCountdown,
+  ]);
 
   const handleOpenApiKeyModal = useCallback(() => {
+    setApiKeyModalBanner(null);
     setPendingWakeAfterKey(false);
     setApiKeyModalOpen(true);
   }, []);
@@ -947,15 +1090,17 @@ export function InklingCanvas() {
       notifyApiKeyChange();
       setCustomApiKeyVersion((v) => v + 1);
       setApiKeyModalOpen(false);
+      setApiKeyModalBanner(null);
       setLiveErrorDismissed(false);
+      clearDemoCountdown();
       if (pendingWakeAfterKey) {
         setPendingWakeAfterKey(false);
-        wakeInklingNow(key);
+        wakeInklingNow({ apiKey: key });
       } else {
         showToast("Gemini API key saved in this browser");
       }
     },
-    [pendingWakeAfterKey, wakeInklingNow, showToast]
+    [pendingWakeAfterKey, wakeInklingNow, showToast, clearDemoCountdown]
   );
 
   const handleClearApiKey = useCallback(() => {
@@ -963,12 +1108,14 @@ export function InklingCanvas() {
     notifyApiKeyChange();
     setCustomApiKeyVersion((v) => v + 1);
     setApiKeyModalOpen(false);
+    setApiKeyModalBanner(null);
     setPendingWakeAfterKey(false);
     showToast("Saved Gemini API key cleared");
   }, [showToast]);
 
   const handleCloseApiKeyModal = useCallback(() => {
     setApiKeyModalOpen(false);
+    setApiKeyModalBanner(null);
     setPendingWakeAfterKey(false);
   }, []);
 
@@ -1067,6 +1214,22 @@ export function InklingCanvas() {
         <span className="font-serif text-lg font-medium tracking-tight text-stone-800/70">
           Inkling
         </span>
+        {demoSecondsLeft !== null && snapshot.isAwake && !isDemoMode && (
+          <button
+            type="button"
+            onClick={handleOpenApiKeyModal}
+            onPointerDown={(e) => e.stopPropagation()}
+            title="Free sponsored demo session — click to add your own Gemini API key for unlimited play"
+            className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium shadow-xs backdrop-blur-md transition-colors ${
+              demoSecondsLeft <= 20
+                ? "border-amber-700/25 bg-amber-50/90 text-amber-900 hover:bg-amber-100/90"
+                : "border-stone-900/10 bg-[#FAF6F0]/88 text-stone-600 hover:bg-white/95"
+            }`}
+          >
+            <Clock className="h-3 w-3 opacity-75" />
+            <span>{formatDemoCountdown(demoSecondsLeft)} left in free demo</span>
+          </button>
+        )}
         {liveStatus.state === "connected" &&
           liveStatus.micDenied &&
           !isDemoMode && (
@@ -1244,6 +1407,7 @@ export function InklingCanvas() {
         initialKey={storedApiKey}
         hasEnvKey={hasEnvApiKey}
         wakeOnSave={pendingWakeAfterKey}
+        banner={apiKeyModalBanner}
         onSave={handleSaveApiKey}
         onClear={handleClearApiKey}
         onClose={handleCloseApiKeyModal}
