@@ -37,7 +37,7 @@ yarn-error.log*
 # studio demo recordings & scratch
 tmp/
 *.webm
-inkling-launch-demo*.mp4
+*.mp4
 
 # vercel
 .vercel
