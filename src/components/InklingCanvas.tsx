@@ -923,11 +923,7 @@ export function InklingCanvas() {
 
     // Safe BYOK fallback: if no Gemini API key is configured in env or localStorage, open paper modal
     if (!resolveGeminiApiKey()) {
-      if (!snapshot.hasWorldInk) {
-        showToast("Sketch a little friend on the page first!");
-        return;
-      }
-      setPendingWakeAfterKey(true);
+      setPendingWakeAfterKey(snapshot.hasWorldInk);
       setApiKeyModalOpen(true);
       return;
     }
