@@ -2,7 +2,9 @@
 
 > A living sketchbook where your hand-drawn doodle wakes up, sees what you draw, talks back in real time, and roams the page.
 
-![Inkling Preview](./public/preview.png)
+
+https://github.com/user-attachments/assets/ca57a1e4-3baf-42be-96c2-b9b8223b8333
+
 
 ## What It Does
 
